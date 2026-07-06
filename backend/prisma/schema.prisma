@@ -1,0 +1,231 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// User, Roles & RBAC (Role-Based Access Control)
+// ==========================================
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  roleId       String
+  role         Role     @relation(fields: [roleId], references: [id])
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  sales         Sale[]                 @relation("UserSales")
+  dispatches    Dispatch[]             @relation("UserDispatches")
+  inventoryLogs InventoryTransaction[] @relation("UserInventoryTransactions")
+}
+
+model Role {
+  id          String       @id @default(uuid())
+  name        String       @unique // e.g., 'Owner', 'Cashier', 'Inventory Clerk', 'Dispatch/Security'
+  permissions Permission[] @relation("RolePermissions")
+  users       User[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Permission {
+  id        String   @id @default(uuid())
+  action    String   @unique // e.g., 'CREATE_SALE', 'VIEW_INVENTORY', 'APPROVE_DISPATCH'
+  roles     Role[]   @relation("RolePermissions")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==========================================
+// Inventory Management
+// ==========================================
+
+model Product {
+  id          String  @id @default(uuid())
+  name        String // e.g., 'Corrugated Iron Sheet'
+  sku         String  @unique
+  description String?
+
+  // Specific attributes for roofing sheets
+  color     String?
+  length    Float? // in meters
+  thickness Float? // in mm
+  material  String? // e.g., 'Galvanized Steel', 'Aluminum'
+
+  price     Float // Default selling price
+  costPrice Float? // Cost of acquiring/producing
+
+  stockQuantity Int @default(0) // Current available stock
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  inventoryTransactions InventoryTransaction[]
+  saleItems             SaleItem[]
+}
+
+enum TransactionType {
+  RECEIVE
+  ADJUST_UP
+  ADJUST_DOWN
+  SALE_DEDUCT
+  RETURN
+}
+
+model InventoryTransaction {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  type     TransactionType
+  quantity Int // positive for receive, negative for sale/deduct
+  remarks  String? // reason for adjustment, e.g., 'Damaged', 'Supplier delivery'
+
+  userId String
+  user   User   @relation("UserInventoryTransactions", fields: [userId], references: [id])
+
+  cctvRecordId String?     @unique
+  cctvRecord   CCTVRecord? @relation(fields: [cctvRecordId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+// ==========================================
+// Sales & Quotation Management
+// ==========================================
+
+enum SaleStatus {
+  PENDING // Quotation phase
+  CONFIRMED // Sale agreed, awaiting full payment
+  PAID // Fully paid
+  DISPATCHED // Items have left the premises
+  CANCELLED
+}
+
+model Sale {
+  id            String  @id @default(uuid())
+  invoiceNumber String  @unique
+  customerId    String? // Optional relation to a Customer model if needed later, string for now
+  customerName  String?
+  customerPhone String?
+
+  totalAmount Float
+  amountPaid  Float      @default(0)
+  status      SaleStatus @default(PENDING)
+
+  createdById String
+  createdBy   User   @relation("UserSales", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  items    SaleItem[]
+  payments Payment[]
+  dispatch Dispatch?
+}
+
+model SaleItem {
+  id        String  @id @default(uuid())
+  saleId    String
+  sale      Sale    @relation(fields: [saleId], references: [id])
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  quantity  Int
+  unitPrice Float
+  total     Float
+}
+
+// ==========================================
+// Payment & Receipt Tracking
+// ==========================================
+
+enum PaymentMethod {
+  CASH
+  MOBILE_MONEY // MTN, Airtel, Zamtel
+  BANK_TRANSFER
+  CARD
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+model Payment {
+  id     String @id @default(uuid())
+  saleId String
+  sale   Sale   @relation(fields: [saleId], references: [id])
+
+  amount        Float
+  method        PaymentMethod
+  provider      String? // e.g., 'MTN', 'Airtel', 'Zamtel'
+  transactionId String?       @unique // from mobile money provider
+
+  status PaymentStatus @default(PENDING)
+
+  recordedAt DateTime @default(now())
+}
+
+// ==========================================
+// Dispatch and Gate Pass Control
+// ==========================================
+
+enum DispatchStatus {
+  PENDING
+  APPROVED
+  IN_TRANSIT
+  DELIVERED
+}
+
+model Dispatch {
+  id     String @id @default(uuid())
+  saleId String @unique
+  sale   Sale   @relation(fields: [saleId], references: [id])
+
+  gatePassNumber String  @unique
+  driverName     String?
+  vehicleReg     String?
+
+  status DispatchStatus @default(PENDING)
+
+  approvedById String?
+  approvedBy   User?   @relation("UserDispatches", fields: [approvedById], references: [id])
+
+  cctvRecordId String?     @unique
+  cctvRecord   CCTVRecord? @relation(fields: [cctvRecordId], references: [id])
+
+  dispatchedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// ==========================================
+// CCTV-Assisted Verification
+// ==========================================
+
+model CCTVRecord {
+  id          String   @id @default(uuid())
+  timestamp   DateTime @default(now())
+  snapshotUrl String // URL or path to the stored snapshot
+  cameraName  String? // e.g., 'Gate 1', 'Warehouse A'
+
+  // Relations (can be linked to multiple entities depending on use case)
+  inventoryLog InventoryTransaction?
+  dispatch     Dispatch?
+
+  createdAt DateTime @default(now())
+}
