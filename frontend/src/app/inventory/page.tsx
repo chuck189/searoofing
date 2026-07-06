@@ -19,7 +19,14 @@ export default function InventoryPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [formData, setFormData] = useState<Partial<Product>>({});
+
+  // Stock Adjustment Form
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [adjustmentType, setAdjustmentType] = useState('RECEIVE');
+  const [adjustmentQuantity, setAdjustmentQuantity] = useState(1);
+  const [adjustmentRemarks, setAdjustmentRemarks] = useState('');
 
   useEffect(() => {
     fetchProducts();
@@ -63,21 +70,89 @@ export default function InventoryPage() {
     }
   };
 
+  const handleAdjustStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProductId) {
+      alert("Please select a product");
+      return;
+    }
+
+    try {
+      await api.post('/inventory/transactions', {
+        productId: selectedProductId,
+        type: adjustmentType,
+        quantity: adjustmentQuantity,
+        remarks: adjustmentRemarks
+      });
+      setIsAdjustModalOpen(false);
+      setSelectedProductId('');
+      setAdjustmentType('RECEIVE');
+      setAdjustmentQuantity(1);
+      setAdjustmentRemarks('');
+      fetchProducts();
+    } catch (error) {
+      console.error('Error adjusting stock:', error);
+    }
+  };
+
   if (loading) return <div className="p-6">Loading inventory...</div>;
 
   return (
     <div>
       <div className="flex justify-between items-center mb-6">
         <h2 className="text-2xl font-bold">Inventory Management</h2>
-        <button
-          onClick={() => {
-            setFormData({});
-            setIsModalOpen(true);
-          }}
-          className="bg-blue-600 text-white px-4 py-2 rounded flex items-center gap-2 hover:bg-blue-700"
-        >
-          <Plus size={20} /> Add Product
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => {
+              const token = localStorage.getItem('token');
+              window.open(`http://localhost:5000/api/inventory/export?token=${token}`, '_blank');
+            }}
+            className="bg-gray-600 text-white px-4 py-2 rounded flex items-center gap-2 hover:bg-gray-700"
+            title="Export CSV"
+          >
+            <Download size={20} /> Export
+          </button>
+          <label className="bg-gray-600 text-white px-4 py-2 rounded flex items-center gap-2 hover:bg-gray-700 cursor-pointer" title="Import CSV">
+            <Upload size={20} /> Import
+            <input
+              type="file"
+              accept=".csv"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const formData = new FormData();
+                formData.append('file', file);
+                try {
+                  const res = await api.post('/inventory/import', formData, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                  });
+                  alert(res.data.message);
+                  fetchProducts();
+                } catch (error) {
+                  console.error('Import error', error);
+                  alert('Failed to import CSV');
+                }
+              }}
+            />
+          </label>
+
+          <button
+            onClick={() => setIsAdjustModalOpen(true)}
+            className="bg-green-600 text-white px-4 py-2 rounded flex items-center gap-2 hover:bg-green-700 ml-4"
+          >
+            Adjust Stock
+          </button>
+          <button
+            onClick={() => {
+              setFormData({});
+              setIsModalOpen(true);
+            }}
+            className="bg-blue-600 text-white px-4 py-2 rounded flex items-center gap-2 hover:bg-blue-700"
+          >
+            <Plus size={20} /> Add Product
+          </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-lg shadow-sm border border-gray-100 overflow-hidden">
@@ -217,6 +292,84 @@ export default function InventoryPage() {
                   className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
                 >
                   Save
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Adjust Stock Modal */}
+      {isAdjustModalOpen && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg p-6 w-full max-w-md">
+            <h3 className="text-xl font-bold mb-4">Receive / Adjust Stock</h3>
+            <form onSubmit={handleAdjustStock} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Product</label>
+                <select
+                  required
+                  value={selectedProductId}
+                  onChange={(e) => setSelectedProductId(e.target.value)}
+                  className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                >
+                  <option value="">Select a product...</option>
+                  {products.map(p => (
+                    <option key={p.id} value={p.id}>{p.name} (Current: {p.stockQuantity})</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Transaction Type</label>
+                <select
+                  value={adjustmentType}
+                  onChange={(e) => setAdjustmentType(e.target.value)}
+                  className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                >
+                  <option value="RECEIVE">Receive Shipment (+)</option>
+                  <option value="ADJUST_UP">Adjust Stock Up (+)</option>
+                  <option value="ADJUST_DOWN">Adjust Stock Down (-)</option>
+                  <option value="RETURN">Customer Return (+)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Quantity</label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={adjustmentQuantity}
+                  onChange={(e) => setAdjustmentQuantity(parseInt(e.target.value))}
+                  className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Remarks (Optional)</label>
+                <input
+                  type="text"
+                  value={adjustmentRemarks}
+                  onChange={(e) => setAdjustmentRemarks(e.target.value)}
+                  className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                  placeholder="e.g. Supplier delivery, Damaged goods"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 mt-6">
+                <button
+                  type="button"
+                  onClick={() => setIsAdjustModalOpen(false)}
+                  className="px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"
+                >
+                  Record Transaction
                 </button>
               </div>
             </form>
